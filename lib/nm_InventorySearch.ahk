@@ -87,7 +87,7 @@
 				{
 					SendEvent "{Click " windowX+30 " " windowY+offsetY+200 " 0}"
 					SendInput "{Wheel" ((direction = "down") ? "Up" : "Down") "}"
-					Sleep 50
+					Sleep 25 ; speedup: was 50 (5s per full scroll -> 2.5s); 25ms per notch verified to reach the inventory end
 				}
 			}
 			default: ; scroll once

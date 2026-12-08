@@ -29,7 +29,7 @@ Loop
 {
 	time := nowUnix()
 	DetectHiddenWindows 0
-	if (WinExist("Roblox ahk_exe RobloxPlayerBeta.exe") || WinExist("Roblox ahk_exe ApplicationFrameHost.exe"))
+	if (WinExist("ahk_exe RobloxPlayerBeta.exe") || WinExist("Roblox ahk_exe ApplicationFrameHost.exe"))
 		LastRobloxWindow := time
 	DetectHiddenWindows 1
 	; request heartbeat

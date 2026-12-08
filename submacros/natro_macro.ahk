@@ -2851,11 +2851,11 @@ TabCtrl.UseTab("Settings")
 MainGui.SetFont("w700")
 MainGui.Add("GroupBox", "x5 y25 w160 h65", "Gui")
 MainGui.Add("GroupBox", "x5 y95 w160 h65", "Hive")
-MainGui.Add("GroupBox", "x5 y165 w160 h70", "Reset")
+MainGui.Add("GroupBox", "x5 y165 w160 h70", "Reset && Updates")
 MainGui.Add("GroupBox", "x170 y25 w160 h35", "Input")
 MainGui.Add("GroupBox", "x170 y65 w160 h170", "Reconnect")
 MainGui.Add("GroupBox", "x335 y25 w160 h165", "Character")
-MainGui.Add("GroupBox", "x335 y190 w160 h45", "Updates")
+MainGui.Add("GroupBox", "x335 y190 w160 h45", "Discord Webhook")
 MainGui.SetFont("s8 cDefault Norm", "Tahoma")
 
 ;gui settings
@@ -2888,8 +2888,14 @@ MainGui.Add("Button", "x139 yp w12 h15 vCMRight Disabled", ">").OnEvent("Click",
 MainGui.Add("Button", "x150 yp w10 h15 vClaimMethodHelp Disabled", "?").OnEvent("Click", nm_ClaimMethodHelp)
 
 ;reset settings
-MainGui.Add("Button", "x20 y183 w130 h22 vResetFieldDefaultsButton Disabled", "Reset Field Defaults").OnEvent("Click", nm_ResetFieldDefaultGUI)
-MainGui.Add("Button", "x20 y207 w130 h22 vResetAllButton Disabled", "Reset All Settings").OnEvent("Click", nm_ResetConfig)
+MainGui.Add("Button", "x10 y181 w74 h20 vResetFieldDefaultsButton Disabled", "Field Defaults").OnEvent("Click", nm_ResetFieldDefaultGUI)
+MainGui.Add("Button", "x86 y181 w74 h20 vResetAllButton Disabled", "All Settings").OnEvent("Click", nm_ResetConfig)
+
+;update settings (moved here from its own box to make room for Discord)
+MainGui.Add("Text", "x10 y211 w85 +BackgroundTrans", "Release Channel:")
+MainGui.Add("Text", "x111 yp w35 vReleaseChannel +BackgroundTrans +Center" , ReleaseChannel)
+MainGui.Add("Button", "xp-16 yp w12 h16 vRCLeft Disabled", "<").OnEvent("Click", nm_ReleaseChannel)
+MainGui.Add("Button", "xp+52 yp wp hp vRCRight Disabled", ">").OnEvent("Click", nm_ReleaseChannel)
 
 ;input settings
 MainGui.Add("Text", "x178 y41 w100 +BackgroundTrans", "Add Key Delay (ms):")
@@ -2951,11 +2957,14 @@ MainGui.Add("Text", "x370 y147 w110 +BackgroundTrans", "\____\___")
 MainGui.Add("Text", "x456 y152", "Mins")
 (GuiCtrl := MainGui.Add("CheckBox", "x345 y171 vDisableToolUse Disabled Checked" DisableToolUse, "Disable Tool Use")).Section := "Settings", GuiCtrl.OnEvent("Click", nm_saveConfig)
 
-;update settings
-MainGui.Add("Text", "x340 y210 w110 +BackgroundTrans", "Release Channel:")
-MainGui.Add("Text", "x443 yp w35 vReleaseChannel +BackgroundTrans +Center" , ReleaseChannel)
-MainGui.Add("Button", "xp-16 yp w12 h16 vRCLeft Disabled", "<").OnEvent("Click", nm_ReleaseChannel)
-MainGui.Add("Button", "xp+52 yp wp hp vRCRight Disabled", ">").OnEvent("Click", nm_ReleaseChannel)
+;discord webhook (quick setup; "More" opens the full Discord window for screenshots/pings/bot mode)
+MainGui.Add("CheckBox", "x341 y203 w36 h15 vdiscordCheck Disabled Checked" discordCheck, "On").OnEvent("Click", nm_DiscordCheckClick)
+MainGui.Add("Button", "x380 y202 w44 h16 vDiscordTest Disabled", "Test").OnEvent("Click", nm_DiscordTest)
+MainGui.Add("Button", "x427 y202 w62 h16 vDiscordMore Disabled", "More...").OnEvent("Click", nm_WebhookGUI)
+(GuiCtrl := MainGui.Add("Edit", "x340 y217 w112 h15 -Wrap vwebhook Disabled", (discordMode = 1) ? "(bot mode - see More)" : webhook))
+GuiCtrl.OnEvent("Change", nm_DiscordWebhookEdit), GuiCtrl.OnEvent("LoseFocus", nm_DiscordWebhookLoseFocus)
+MainGui.Add("Button", "x455 y217 w34 h15 vDiscordPaste Disabled", "Paste").OnEvent("Click", nm_DiscordPaste)
+MainGui.Add("Text", "x0 y0 w0 h0 Hidden vdiscordMode", discordMode) ; lets nm_UpdateGUIVar refresh this panel when the mode changes
 SetLoadingProgress(30)
 
 ;COLLECT/Kill TAB
@@ -4312,6 +4321,11 @@ nm_TabSettingsLock(){
 	MainGui["ClaimMethodHelp"].Enabled := 0
 	MainGui["RCLeft"].Enabled := 0
 	MainGui["RCRight"].Enabled := 0
+	MainGui["discordCheck"].Enabled := 0
+	MainGui["DiscordTest"].Enabled := 0
+	MainGui["DiscordMore"].Enabled := 0
+	MainGui["webhook"].Enabled := 0
+	MainGui["DiscordPaste"].Enabled := 0
 }
 nm_TabSettingsUnLock(){
 	global
@@ -4356,6 +4370,10 @@ nm_TabSettingsUnLock(){
 	MainGui["ClaimMethodHelp"].Enabled := 1
 	MainGui["RCLeft"].Enabled := 1
 	MainGui["RCRight"].Enabled := 1
+	MainGui["discordCheck"].Enabled := 1
+	MainGui["DiscordTest"].Enabled := 1
+	MainGui["DiscordMore"].Enabled := 1
+	nm_DiscordPanelRefresh() ; enables webhook box + Paste only in webhook mode
 }
 nm_TabMiscLock(){
 	MainGui["BasicEggHatcherButton"].Enabled := 0
@@ -7132,6 +7150,134 @@ nm_ResetSessionStats(*){
 	IniWrite SessionDisconnects:=0, "settings\nm_config.ini", "Status", "SessionDisconnects"
 	nm_setStats()
 }
+; SETTINGS TAB: QUICK DISCORD WEBHOOK PANEL
+; ------------------------
+nm_DiscordWebhookRegex() => "i)https:\/\/(canary\.|ptb\.)?(discord|discordapp)\.com\/api\/webhooks\/([\d]+)\/([a-z0-9_-]+)"
+
+nm_DiscordBalloon(title, text, icon := 1){ ; icon: 1 info, 2 warning, 3 error
+	ctrl := MainGui["webhook"]
+	if !ctrl.Enabled {
+		MsgBox text, "Discord - " title, (icon = 3 ? 0x10 : 0x40) " T15 Owner" MainGui.Hwnd
+		return
+	}
+	EBT := Buffer(4 * A_PtrSize, 0)
+	NumPut("UInt", 4 * A_PtrSize, "Ptr", StrPtr(title), "Ptr", StrPtr(text), "UInt", icon, EBT)
+	DllCall("SendMessage", "UPtr", ctrl.Hwnd, "UInt", 0x1503, "Ptr", 0, "Ptr", EBT.Ptr, "Ptr")
+}
+
+nm_DiscordSaveWebhook(){
+	global webhook
+	IniWrite webhook, "settings\nm_config.ini", "Status", "webhook"
+	PostSubmacroMessage("Status", 0x5553, 1, 7) ; EnumStr 1 = webhook, section 7 = Status
+}
+
+nm_DiscordSetCheck(v){
+	global discordCheck
+	MainGui["discordCheck"].Value := discordCheck := v
+	IniWrite discordCheck, "settings\nm_config.ini", "Status", "discordCheck"
+	PostSubmacroMessage("Status", 0x5552, 2, discordCheck) ; EnumInt 2 = discordCheck
+}
+
+nm_DiscordPanelRefresh(){
+	global webhook, discordMode
+	ctrl := MainGui["webhook"]
+	MainGui["discordMode"].Text := discordMode
+	if (discordMode = 1)
+		ctrl.Value := "(bot mode - see More)"
+	else if (ctrl.Value != webhook)
+		ctrl.Value := webhook
+	if MainGui["DiscordMore"].Enabled ; settings tab is unlocked
+		ctrl.Enabled := MainGui["DiscordPaste"].Enabled := (discordMode = 0)
+}
+
+nm_DiscordCheckClick(GuiCtrl, *){
+	global webhook, discordMode
+	nm_DiscordSetCheck(GuiCtrl.Value)
+	if (GuiCtrl.Value && (discordMode = 0) && (webhook = ""))
+		nm_DiscordBalloon("Almost done", "Now paste your webhook link here.`nDiscord: Server Settings > Integrations > Webhooks > Copy Webhook URL")
+}
+
+nm_DiscordWebhookEdit(GuiCtrl, *){
+	global webhook, discordMode, discordCheck
+	if (discordMode = 1)
+		return
+	str := Trim(GuiCtrl.Value)
+	if (str = "") {
+		if (webhook != "")
+			webhook := "", nm_DiscordSaveWebhook()
+		return
+	}
+	; only save once a full, valid link is in the box (so typing doesn't get interrupted)
+	if (RegExMatch(str, nm_DiscordWebhookRegex(), &m) && (m[0] != webhook)) {
+		webhook := m[0], nm_DiscordSaveWebhook()
+		if (GuiCtrl.Value != webhook)
+			GuiCtrl.Value := webhook
+		if !discordCheck
+			nm_DiscordSetCheck(1)
+	}
+}
+
+nm_DiscordWebhookLoseFocus(GuiCtrl, *){
+	global webhook, discordMode
+	if ((discordMode = 1) || (Trim(GuiCtrl.Value) = webhook))
+		return
+	bad := Trim(GuiCtrl.Value)
+	GuiCtrl.Value := webhook
+	if (bad != "")
+		nm_DiscordBalloon("Not a webhook link", "That isn't a Discord webhook link, so it wasn't saved.`nIt should start with https://discord.com/api/webhooks/", 3)
+}
+
+nm_DiscordPaste(*){
+	global discordMode
+	if (discordMode = 1)
+		return nm_WebhookGUI()
+	if RegExMatch(A_Clipboard, nm_DiscordWebhookRegex(), &m) {
+		MainGui["webhook"].Value := m[0]
+		nm_DiscordWebhookEdit(MainGui["webhook"])
+		nm_DiscordBalloon("Webhook saved", "Discord is on. Click Test to check it works.")
+	}
+	else
+		nm_DiscordBalloon("No webhook link copied", "Copy it first: Discord > Server Settings > Integrations > Webhooks > Copy Webhook URL, then click Paste.", 3)
+}
+
+nm_DiscordTest(*){
+	global webhook, bottoken, discordMode, MainChannelID
+	q := Chr(34)
+	if (discordMode = 0) {
+		if (webhook = "")
+			return nm_DiscordBalloon("No webhook yet", "Paste your webhook link first.", 3)
+		url := webhook
+	} else {
+		if ((bottoken = "") || (MainChannelID = ""))
+			return nm_DiscordBalloon("Bot not set up", "Set your bot token and Main Channel ID in More... first.", 3)
+		url := "https://discord.com/api/v10/channels/" MainChannelID "/messages"
+	}
+	body := "{" q "embeds" q ":[{" q "title" q ":" q "Natro Macro" q "," q "description" q ":" q "Test message - Discord is connected! Macro updates will show up here." q "," q "color" q ":5793266}]}"
+	btn := MainGui["DiscordTest"], btn.Text := "...", btn.Enabled := 0
+	try {
+		req := ComObject("WinHttp.WinHttpRequest.5.1")
+		req.SetTimeouts(5000, 5000, 8000, 8000)
+		req.Open("POST", url, false)
+		req.SetRequestHeader("Content-Type", "application/json")
+		if (discordMode = 1)
+			req.SetRequestHeader("Authorization", "Bot " bottoken)
+		req.Send(body)
+		code := req.Status
+	}
+	catch
+		code := -1
+	btn.Text := "Test", btn.Enabled := 1
+	switch {
+		case (code >= 200 && code < 300): nm_DiscordBalloon("Sent!", "Check your Discord channel for the test message.")
+		case (code = -1): nm_DiscordBalloon("Couldn't reach Discord", "Check your internet connection or firewall.", 3)
+		case (code = 401): nm_DiscordBalloon("Invalid " ((discordMode = 0) ? "webhook" : "bot token"), (discordMode = 0) ? "Copy the webhook link again from Discord and paste it." : "Reset the bot token in the Developer Portal and set it in More...", 3)
+		case (code = 403): nm_DiscordBalloon("No permission", "The bot isn't allowed to post in that channel.", 3)
+		case (code = 404): nm_DiscordBalloon("Not found", (discordMode = 0) ? "This webhook was deleted. Make a new one in Discord and paste it." : "Channel not found. Check the Main Channel ID in More...", 3)
+		case (code = 429): nm_DiscordBalloon("Slow down", "Discord rate limit. Wait a few seconds and try again.", 2)
+		default: nm_DiscordBalloon("Failed", "Discord answered with HTTP " code ".", 3)
+	}
+}
+
 nm_WebhookGUI(*){
 	global
 	local script, exec, shell
@@ -7217,7 +7363,8 @@ nm_WebhookGUI(*){
 		, "discordUID", 5
 		, "discordUIDCommands", 80)
 
-	w := 500, h := 577
+	w := 500, h := 617
+	testMsg := "", testColor := 0xffa0a0a0
 	DiscordGui := Gui("-Caption +E0x80000 +E0x8000000 +LastFound +AlwaysOnTop +ToolWindow +OwnDialogs -DPIScale")
 	hMain := DiscordGui.Hwnd
 	DiscordGui.OnEvent("Close", (*) => ExitApp()), DiscordGui.OnEvent("Escape", (*) => ExitApp())
@@ -7235,6 +7382,12 @@ nm_WebhookGUI(*){
 	DiscordGui.Add("Text", "Hidden vPasteReportID")
 	DiscordGui.Add("Text", "Hidden vPasteUserID")
 	DiscordGui.Add("Text", "Hidden vPasteUserID2")
+	DiscordGui.Add("Text", "Hidden vTestDiscord")
+	; Ctrl+V while the mouse is over this window pastes the webhook / bot token
+	; (window is WS_EX_NOACTIVATE so it never becomes the active window)
+	HotIf (*) => (MouseGetPos(, , &mWin), mWin = hMain)
+	Hotkey "^v", (*) => PasteDiscord(DiscordGui["PasteDiscord"].Hwnd)
+	HotIf
 
 	; setup
 	hbm := CreateDIBSection(w, h)
@@ -7255,7 +7408,7 @@ nm_WebhookGUI(*){
 		static ping_list := ["criticalerror","disconnect","gamefrozen","phantom","unexpecteddeath","emergencyballoon"]
 
 		Gdip_GraphicsClear(G)
-		w := 500, h := 420 + discordMode * 157
+		w := 500, h := 460 + discordMode * 157
 
 		; edge shadow
 		Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_CreateLineBrushFromRect(0, 0, w, h, 0x00000000, 0x78000000), 14, 6, w-16, h-16, 12), Gdip_DeleteBrush(pBrush)
@@ -7283,42 +7436,56 @@ nm_WebhookGUI(*){
 		Gdip_DeleteBrush(pBrush)
 		Gdip_DrawOrientedString(G, str := (discordMode = 0) ? webhook : bottoken, "Calibri", (StrLen(str) < 56) ? 19 : (StrLen(str) < 84) ? 17 : 13, 1, 32,
 			72 + 3 * ((StrLen(str) >= 56) && (StrLen(str) < 84)), w-160, 50 - 6 * ((StrLen(str) >= 56) && (StrLen(str) < 84)), 0, pBrush := Gdip_BrushCreateSolid(0xffffffff), 0, 1), Gdip_DeleteBrush(pBrush)
-		Gdip_DrawImage(G, bitmaps["copy"], w-110, 72)
-		DiscordGui["CopyDiscord"].Move(w-106, 72, 32, 50), DiscordGui["CopyDiscord"].Visible := discordCheck
+		if (str != "")
+			Gdip_DrawImage(G, bitmaps["copy"], w-110, 72)
+		DiscordGui["CopyDiscord"].Move(w-106, 72, 32, 50), DiscordGui["CopyDiscord"].Visible := (str != "")
 		Gdip_DrawImage(G, bitmaps["paste"], w-65, 72)
-		DiscordGui["PasteDiscord"].Move(w-61, 72, 32, 50), DiscordGui["PasteDiscord"].Visible := discordCheck
+		; paste is always available: pasting a valid link/token also switches Discord on
+		DiscordGui["PasteDiscord"].Move(w-61, 72, 32, 50), DiscordGui["PasteDiscord"].Visible := 1
+
+		; test button + help / result line
+		Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid((str != "") ? 0xff5865f2 : 0xff3a3f58), 20, 132, 150, 28, 14), Gdip_DeleteBrush(pBrush)
+		Gdip_DrawOrientedString(G, "Send Test Message", "Calibri", 15, 1, 20, 137, 150, 24, 0, pBrush := Gdip_BrushCreateSolid((str != "") ? 0xffffffff : 0xff8a8fa8), 0, 1), Gdip_DeleteBrush(pBrush)
+		DiscordGui["TestDiscord"].Move(20, 132, 150, 28), DiscordGui["TestDiscord"].Visible := (str != "")
+		if (testMsg != "")
+			hint := testMsg, hintColor := testColor
+		else if (str = "")
+			hint := (discordMode = 0) ? "In Discord: Server Settings > Integrations > Webhooks > Copy Webhook URL, then click Paste." : "Copy your bot token from the Discord Developer Portal, then click Paste.", hintColor := 0xffc8c8c8
+		else
+			hint := (discordMode = 0) ? "Sends a test message to your webhook channel to check it works." : "Sends a test message to your Main Channel to check the bot works.", hintColor := 0xffa0a0a0
+		Gdip_DrawOrientedString(G, hint, "Calibri", 13, 0, 178, 128, w-196, 36, 0, pBrush := Gdip_BrushCreateSolid(hintColor), 0, 0), Gdip_DeleteBrush(pBrush)
 
 
 		; channel ids
 		if (discordMode = 1)
 		{
 			if MainChannelCheck
-				Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff4bb543), 24, 130, 20, 20, 4), Gdip_DeleteBrush(pBrush), Gdip_DrawImage(G, bitmaps["check"], 25, 131)
+				Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff4bb543), 24, 170, 20, 20, 4), Gdip_DeleteBrush(pBrush), Gdip_DrawImage(G, bitmaps["check"], 25, 171)
 			else
-				Gdip_DrawRoundedRectanglePath(G, pPen := Gdip_CreatePen(0xff808080, 4), 25, 131, 18, 18, 4), Gdip_DeletePen(pPen)
-			DiscordGui["MainChannelCheck"].Move(25, 131, 18, 18), DiscordGui["MainChannelCheck"].Visible := discordCheck
-			Gdip_DrawImage(G, bitmaps["text_mainchannelid"], 52, 134)
-			Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff323942), 22, 158, w//2-36, 40, 15), Gdip_DeleteBrush(pBrush)
+				Gdip_DrawRoundedRectanglePath(G, pPen := Gdip_CreatePen(0xff808080, 4), 25, 171, 18, 18, 4), Gdip_DeletePen(pPen)
+			DiscordGui["MainChannelCheck"].Move(25, 171, 18, 18), DiscordGui["MainChannelCheck"].Visible := discordCheck
+			Gdip_DrawImage(G, bitmaps["text_mainchannelid"], 52, 174)
+			Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff323942), 22, 198, w//2-36, 40, 15), Gdip_DeleteBrush(pBrush)
 			pBrush := Gdip_BrushCreateSolid(0xff222932)
-			Gdip_FillRoundedRectanglePath(G, pBrush, 22, 158, w//2-76, 40, 15), Gdip_FillRectangle(G, pBrush, w//2-86, 158, 32, 40)
+			Gdip_FillRoundedRectanglePath(G, pBrush, 22, 198, w//2-76, 40, 15), Gdip_FillRectangle(G, pBrush, w//2-86, 198, 32, 40)
 			Gdip_DeleteBrush(pBrush)
-			Gdip_DrawOrientedString(G, MainChannelID, "Calibri", 16, 1, 22, 168, w//2-74, 40, 0, pBrush := Gdip_BrushCreateSolid(0xffffffff), 0, 1), Gdip_DeleteBrush(pBrush)
-			Gdip_DrawImage(G, bitmaps["paste"], w//2-50, 158, 32, 40)
-			DiscordGui["PasteMainID"].Move(w//2-47, 158, 26, 40), DiscordGui["PasteMainID"].Visible := discordCheck
+			Gdip_DrawOrientedString(G, MainChannelID, "Calibri", 16, 1, 22, 208, w//2-74, 40, 0, pBrush := Gdip_BrushCreateSolid(0xffffffff), 0, 1), Gdip_DeleteBrush(pBrush)
+			Gdip_DrawImage(G, bitmaps["paste"], w//2-50, 198, 32, 40)
+			DiscordGui["PasteMainID"].Move(w//2-47, 198, 26, 40), DiscordGui["PasteMainID"].Visible := discordCheck
 
 			if ReportChannelCheck
-				Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff4bb543), w//2+16, 130, 20, 20, 4), Gdip_DeleteBrush(pBrush), Gdip_DrawImage(G, bitmaps["check"], w//2+17, 131)
+				Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff4bb543), w//2+16, 170, 20, 20, 4), Gdip_DeleteBrush(pBrush), Gdip_DrawImage(G, bitmaps["check"], w//2+17, 171)
 			else
-				Gdip_DrawRoundedRectanglePath(G, pPen := Gdip_CreatePen(0xff808080, 4), w//2+17, 131, 18, 18, 4), Gdip_DeletePen(pPen)
-			DiscordGui["ReportChannelCheck"].Move(w//2+17, 131, 18, 18), DiscordGui["ReportChannelCheck"].Visible := discordCheck
-			Gdip_DrawImage(G, bitmaps["text_reportchannelid"], w//2+44, 134)
-			Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff323942), w//2+14, 158, w//2-36, 40, 15), Gdip_DeleteBrush(pBrush)
+				Gdip_DrawRoundedRectanglePath(G, pPen := Gdip_CreatePen(0xff808080, 4), w//2+17, 171, 18, 18, 4), Gdip_DeletePen(pPen)
+			DiscordGui["ReportChannelCheck"].Move(w//2+17, 171, 18, 18), DiscordGui["ReportChannelCheck"].Visible := discordCheck
+			Gdip_DrawImage(G, bitmaps["text_reportchannelid"], w//2+44, 174)
+			Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff323942), w//2+14, 198, w//2-36, 40, 15), Gdip_DeleteBrush(pBrush)
 			pBrush := Gdip_BrushCreateSolid(0xff222932)
-			Gdip_FillRoundedRectanglePath(G, pBrush, w//2+14, 158, w//2-76, 40, 15), Gdip_FillRectangle(G, pBrush, w-94, 158, 32, 40)
+			Gdip_FillRoundedRectanglePath(G, pBrush, w//2+14, 198, w//2-76, 40, 15), Gdip_FillRectangle(G, pBrush, w-94, 198, 32, 40)
 			Gdip_DeleteBrush(pBrush)
-			Gdip_DrawOrientedString(G, ReportChannelID, "Calibri", 16, 1, w//2+14, 168, w//2-74, 40, 0, pBrush := Gdip_BrushCreateSolid(0xffffffff), 0, 1), Gdip_DeleteBrush(pBrush)
-			Gdip_DrawImage(G, bitmaps["paste"], w-58, 158, 32, 40)
-			DiscordGui["PasteReportID"].Move(w-55, 158, 26, 40), DiscordGui["PasteReportID"].Visible := discordCheck
+			Gdip_DrawOrientedString(G, ReportChannelID, "Calibri", 16, 1, w//2+14, 208, w//2-74, 40, 0, pBrush := Gdip_BrushCreateSolid(0xffffffff), 0, 1), Gdip_DeleteBrush(pBrush)
+			Gdip_DrawImage(G, bitmaps["paste"], w-58, 198, 32, 40)
+			DiscordGui["PasteReportID"].Move(w-55, 198, 26, 40), DiscordGui["PasteReportID"].Visible := discordCheck
 		}
 		else
 		{
@@ -7384,7 +7551,7 @@ nm_WebhookGUI(*){
 
 		; grey out disabled options
 		if (discordCheck = 0)
-			Gdip_FillRectangle(G, pBrush := Gdip_BrushCreateSolid(0x80131416), 16, 70, w-32, h-90), Gdip_DeleteBrush(pBrush)
+			Gdip_FillRectangle(G, pBrush := Gdip_BrushCreateSolid(0x80131416), 16, 166, w-32, h-186), Gdip_DeleteBrush(pBrush)
 		else
 		{
 			if (ssCheck = 0)
@@ -7460,12 +7627,10 @@ nm_WebhookGUI(*){
 			SetTimer nm_WebhookGUI, -1000, 1
 
 			case "PasteDiscord":
-			ControlGetPos , &ctrl_y, , &ctrl_h, hCtrl
-			Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff222932), 21, ctrl_y+1, w-138, ctrl_h-2, 20), Gdip_FillRectangle(G, pBrush, w-148, ctrl_y+1, 28, ctrl_h-2), Gdip_DeleteBrush(pBrush)
-			Gdip_DrawOrientedString(G, (s := (((discordMode = 0) && RegExMatch(A_Clipboard, "i)https:\/\/(canary\.|ptb\.)?(discord|discordapp)\.com\/api\/webhooks\/([\d]+)\/([a-z0-9_-]+)", &str) && (str := str[0])) || ((discordMode = 1) && RegExMatch(A_Clipboard, "i)^[\w-.]{50,83}$", &str) && (str := str[0])))) ? (((discordMode = 0) ? webhook : bottoken) := str) : ("No valid " ((discordMode = 0) ? "Webhook URL" : "Bot Token") " found``nin Clipboard!"), "Calibri", (s = 0) ? 20 : ((StrLen(str) < 56) ? 19 : (StrLen(str) < 84) ? 17 : 13), 1, 32, ctrl_y + 3 * ((StrLen(str) >= 56) && (StrLen(str) < 84)), w-160, ctrl_h - 6 * ((StrLen(str) >= 56) && (StrLen(str) < 84)), 0, pBrush := Gdip_BrushCreateSolid((s = 0) ? 0xffff3030 : 0xffffa500), 0, 1), Gdip_DeleteBrush(pBrush)
-			UpdateLayeredWindow(hMain, hdc)
-			SetTimer nm_WebhookGUI, -1000, 1
-			(s != 0) && UpdateStr((discordMode = 0) ? "webhook" : "bottoken")
+			PasteDiscord(hCtrl)
+
+			case "TestDiscord":
+			TestDiscord()
 
 			case "PasteMainID":
 			ControlGetPos , &ctrl_y, , &ctrl_h, hCtrl
@@ -7513,7 +7678,7 @@ nm_WebhookGUI(*){
 		name := DiscordGui[hCtrl].Name
 		switch name, 0
 		{
-			case "ChangeMode", "Close", "DiscordCheck", "SSCheck", "CriticalCheck", "CopyDiscord", "PasteDiscord", "PasteMainID", "PasteReportID", "PasteUserID", "PasteUserID2":
+			case "ChangeMode", "Close", "DiscordCheck", "SSCheck", "CriticalCheck", "CopyDiscord", "PasteDiscord", "TestDiscord", "PasteMainID", "PasteReportID", "PasteUserID", "PasteUserID2":
 			hover_ctrl := hCtrl
 			ReplaceSystemCursors("IDC_HAND")
 			while (hCtrl = hover_ctrl)
@@ -7547,6 +7712,89 @@ nm_WebhookGUI(*){
 			ReplaceSystemCursors()
 			UpdateLayeredWindow(hMain, hdc)
 		}
+	}
+
+	PasteDiscord(hCtrl)
+	{
+		global
+		local ctrl_y, ctrl_h, s, str, pBrush
+		ControlGetPos , &ctrl_y, , &ctrl_h, hCtrl
+		Gdip_FillRoundedRectanglePath(G, pBrush := Gdip_BrushCreateSolid(0xff222932), 21, ctrl_y+1, w-138, ctrl_h-2, 20), Gdip_FillRectangle(G, pBrush, w-148, ctrl_y+1, 28, ctrl_h-2), Gdip_DeleteBrush(pBrush)
+		Gdip_DrawOrientedString(G, (s := (((discordMode = 0) && RegExMatch(A_Clipboard, "i)https:\/\/(canary\.|ptb\.)?(discord|discordapp)\.com\/api\/webhooks\/([\d]+)\/([a-z0-9_-]+)", &str) && (str := str[0])) || ((discordMode = 1) && RegExMatch(A_Clipboard, "i)^[\w-.]{50,83}$", &str) && (str := str[0])))) ? (((discordMode = 0) ? webhook : bottoken) := str) : ("No valid " ((discordMode = 0) ? "Webhook URL" : "Bot Token") " found``nin Clipboard!"), "Calibri", (s = 0) ? 20 : ((StrLen(str) < 56) ? 19 : (StrLen(str) < 84) ? 17 : 13), 1, 32, ctrl_y + 3 * ((StrLen(str) >= 56) && (StrLen(str) < 84)), w-160, ctrl_h - 6 * ((StrLen(str) >= 56) && (StrLen(str) < 84)), 0, pBrush := Gdip_BrushCreateSolid((s = 0) ? 0xffff3030 : 0xffffa500), 0, 1), Gdip_DeleteBrush(pBrush)
+		UpdateLayeredWindow(hMain, hdc)
+		if (s != 0)
+		{
+			UpdateStr((discordMode = 0) ? "webhook" : "bottoken")
+			testMsg := ""
+			; a valid paste means the user wants Discord on
+			if !discordCheck
+			{
+				discordCheck := 1
+				UpdateInt("discordCheck")
+			}
+		}
+		SetTimer nm_WebhookGUI, -1000, 1
+	}
+
+	TestDiscord()
+	{
+		global
+		local q := Chr(34), url, body, req, code := 0
+		testMsg := "Sending...", testColor := 0xffffa500
+		nm_WebhookGUI()
+		if (discordMode = 0)
+			url := webhook
+		else
+		{
+			if (MainChannelID = "")
+			{
+				testMsg := "Set your Main Channel ID first (right-click the channel > Copy Channel ID).", testColor := 0xffff5050
+				nm_WebhookGUI()
+				SetTimer ClearTest, -6000
+				return
+			}
+			url := "https://discord.com/api/v10/channels/" MainChannelID "/messages"
+		}
+		body := "{" q "embeds" q ":[{" q "title" q ":" q "Natro Macro" q "," q "description" q ":" q "Test message - Discord is connected! Macro updates will show up here." q "," q "color" q ":5793266}]}"
+		try
+		{
+			req := ComObject("WinHttp.WinHttpRequest.5.1")
+			req.SetTimeouts(5000, 5000, 8000, 8000)
+			req.Open("POST", url, false)
+			req.SetRequestHeader("Content-Type", "application/json")
+			if (discordMode = 1)
+				req.SetRequestHeader("Authorization", "Bot " bottoken)
+			req.Send(body)
+			code := req.Status
+		}
+		catch
+			code := -1
+		switch
+		{
+			case (code >= 200 && code < 300):
+				testMsg := "Sent! Check your Discord channel.", testColor := 0xff4bb543
+			case (code = -1):
+				testMsg := "Could not reach Discord. Check your internet or firewall.", testColor := 0xffff5050
+			case (code = 401):
+				testMsg := (discordMode = 0) ? "Webhook link is invalid. Copy it again from Discord." : "Bot token is invalid. Reset it in the Developer Portal and paste again.", testColor := 0xffff5050
+			case (code = 403):
+				testMsg := "The bot has no permission to post in that channel.", testColor := 0xffff5050
+			case (code = 404):
+				testMsg := (discordMode = 0) ? "Webhook not found (it was deleted). Make a new one and paste it." : "Channel not found. Check the Main Channel ID.", testColor := 0xffff5050
+			case (code = 429):
+				testMsg := "Discord rate limit. Wait a few seconds and try again.", testColor := 0xffffa500
+			default:
+				testMsg := "Failed (HTTP " code ").", testColor := 0xffff5050
+		}
+		nm_WebhookGUI()
+		SetTimer ClearTest, -6000
+	}
+
+	ClearTest()
+	{
+		global
+		testMsg := ""
+		nm_WebhookGUI()
 	}
 
 	UpdateInt(var)
@@ -11230,14 +11478,13 @@ nm_Reset(checkAll:=1, wait:=2000, convert:=1, force:=0){
 	atHive() {
 		ActivateRoblox()
 		GetRobloxClientPos()
-		pBMScreen := Gdip_BitmapFromScreen(windowX + windowWidth // 2 - 150 "|" windowY + GetYOffset() + 40 "|350|60")
-		success := (Gdip_ImageSearch(pBMScreen, bitmaps["colhey"],,,,,,5) = 1)
-		Gdip_DisposeImage(pBMScreen)
-
-		return success
+		; fix: the original only checked colhey, which doesn't match this PC's "To Make Honey, Collect Pollen"
+		; banner and never checked "E Make Honey", so atHive() returned 0 at the hive -> nm_Reset walked the
+		; spawn->hive path from the hive (wall-running) and reset again until Roblox was restarted
+		return nm_HiveBannerVisible()
 	}
 }
-nm_HealthBar() { 
+nm_HealthBar() {
 	local detection := 0
 	static isDead(c) =>   ((((c) & 0x00FF0000 >= 0x004D0000) && ((c) & 0x00FF0000 <= 0x00830000)) ; 4D4D4D-blackBG|838383-whiteBG
 						&& (((c) & 0x0000FF00 >= 0x00004D00) && ((c) & 0x0000FF00 <= 0x00008300))
@@ -11256,7 +11503,30 @@ nm_ConfirmAtHive(){
 		return 1
 	}
 	Gdip_DisposeImage(pBMScreen)
-	return 0
+	return nm_HiveBannerVisible() ; fallback: banner pictures captured from this PC
+}
+; Returns 1 if your own hive's prompt is showing at the top of the screen ("E Make Honey" when the bag
+; has pollen, "To Make Honey, Collect Pollen From Flower Fields" when it's empty). which = what matched.
+nm_HiveBannerVisible(&which := "") {
+	global bitmaps
+	which := ""
+	GetRobloxClientPos()
+	oy := GetYOffset()
+	x0 := windowX + windowWidth//2 - 220, y0 := windowY + oy + 58 ; strip just under the honey/pollen bars
+	pBM := Gdip_BitmapFromScreen(x0 "|" y0 "|440|80")
+	if (Gdip_ImageSearch(pBM, bitmaps["makehoney"], , , , , , 2, , 2) = 1)
+		which := "makehoney"
+	else if ((Gdip_ImageSearch(pBM, bitmaps["collectpollen"], , , , , , 2, , 2) = 1) || (Gdip_ImageSearch(pBM, bitmaps["colhey"], , , , , , 5) = 1))
+		which := "collectpollen"
+	else if (Gdip_ImageSearch(pBM, bitmaps["hivebanner_collect"], &pos, , , , , 65, 0xFF00FF) = 1) {
+		; white text matched - make sure it's sitting on the blue banner, not some other white thing
+		px := SubStr(pos, 1, InStr(pos, ",") - 1), py := SubStr(pos, InStr(pos, ",") + 1)
+		c := Gdip_GetPixel(pBM, Max(0, px - 6), py + 10), r := (c >> 16) & 0xFF, b := c & 0xFF
+		if ((b > r + 40) && (b > 120))
+			which := "collect pollen (new picture)"
+	}
+	Gdip_DisposeImage(pBM)
+	return (which != "")
 }
 nm_DetectSpawn() { ; some of the code was from hive check, repurposing it here since it seems to reliably detect hive slots even when the stuff is really bad
     ActivateRoblox()
@@ -11355,7 +11625,7 @@ nm_SetHiveCameraDirection(rotations){
 nm_setShiftLock(state, *){
 	global bitmaps, SC_LShift, ShiftLockEnabled
 
-	if !(hwnd := WinExist("Roblox ahk_exe RobloxPlayerBeta.exe")) ; Shift Lock is not supported on UWP app at the moment
+	if !(hwnd := WinExist("ahk_exe RobloxPlayerBeta.exe")) ; Shift Lock is not supported on UWP app at the moment
 		return
 
 	ActivateRoblox()
@@ -17602,9 +17872,9 @@ CloseRoblox()
 			send "{" SC_Esc "}{" SC_L "}{" SC_Enter "}"
 			SetKeyDelay PrevKeyDelay
 		}
-		try WinClose "Roblox"
+		try WinClose (h := WinExist("ahk_exe RobloxPlayerBeta.exe")) ? "ahk_id " h : "Roblox"
 		Sleep 500
-		try WinClose "Roblox"
+		try WinClose (h := WinExist("ahk_exe RobloxPlayerBeta.exe")) ? "ahk_id " h : "Roblox"
 		Sleep 4500 ;Delay to prevent Roblox Error Code 264
 	}
 	; kill any remnant processes
@@ -22915,6 +23185,9 @@ nm_UpdateGUIVar(var)
 
 	switch k, 0
 	{
+		case "webhook", "discordMode":
+		nm_DiscordPanelRefresh()
+
 		case "FieldPatternSize1", "FieldPatternSize2", "FieldPatternSize3":
 		MainGui[k].Text := %k%
 		MainGui[k "UpDown"].Value := FieldPatternSizeArr[%k%]
