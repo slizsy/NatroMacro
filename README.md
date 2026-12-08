@@ -84,6 +84,10 @@ We want to show our gratitude to all of you, so please check out our [list of cr
 
 Thank you all for your hard work and support!
 
+### 🔧 v1.1.2-fix
+
+This fork's [v1.1.2-fix](https://github.com/slizsy/NatroMacro/releases/tag/v1.1.2-fix) build (hive detection reset loop, GUI offset warning) was made by [slizsy](https://github.com/slizsy), based on Natro Macro v1.1.2 by the [Natro Team][github-profile-link].
+
 
 <a name="stars"><h2>🌠 Stars</h2></a>
 
